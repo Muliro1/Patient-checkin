@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import ChatWindow from "../components/ChatWindow";
 import ChatInput from "../components/ChatInput";
 import CheckinSummary from "../components/CheckinSummary";
+import CheckinProgress from "../components/CheckinProgress";
 
 import {
   startCheckin,
@@ -14,47 +15,53 @@ import type {
   ChatResponse,
   PatientRecord,
   CheckinStatus,
+  CheckinField,
 } from "../types/checkin";
 
+
 export default function PatientCheckin() {
-  // Session information
   const [sessionId, setSessionId] = useState<string | null>(
     null
   );
 
-  // Conversation messages
   const [messages, setMessages] = useState<ChatMessage[]>([]);
 
-  // Current check-in status
   const [status, setStatus] = useState<
     CheckinStatus | "not_started"
   >("not_started");
 
-  // Patient record returned by FastAPI
   const [record, setRecord] = useState<PatientRecord | null>(
     null
   );
 
-  // UI states
+  const [currentField, setCurrentField] =
+    useState<CheckinField | null>(null);
+
+  const [completedFields, setCompletedFields] =
+    useState<CheckinField[]>([]);
+
+  const [skippedFields, setSkippedFields] =
+    useState<CheckinField[]>([]);
+
   const [loading, setLoading] = useState(false);
+
   const [error, setError] = useState<string | null>(null);
 
-  // Prevent duplicate requests
   const requestInProgress = useRef(false);
 
-  // Reference to the summary section
-  const summaryRef = useRef<HTMLDivElement>(null);
 
-  // --------------------------------------------------
+  // -------------------------------------------
   // Add a message to the conversation
-  // --------------------------------------------------
+  // -------------------------------------------
 
   function addMessage(
     role: "assistant" | "patient",
     content: string
-  ) {
+  ): string {
+    const id = crypto.randomUUID();
+
     const newMessage: ChatMessage = {
-      id: crypto.randomUUID(),
+      id,
       role,
       content,
     };
@@ -64,24 +71,36 @@ export default function PatientCheckin() {
       newMessage,
     ]);
 
-    return newMessage.id;
+    return id;
   }
 
-  // --------------------------------------------------
-  // Update frontend state from FastAPI response
-  // --------------------------------------------------
 
-  function updateFromResponse(response: ChatResponse) {
+  // -------------------------------------------
+  // Update state from FastAPI
+  // -------------------------------------------
+
+  function updateFromResponse(
+    response: ChatResponse
+  ) {
     setSessionId(response.session_id);
+
     setStatus(response.status);
+
     setRecord(response.record);
+
+    setCurrentField(response.current_field);
+
+    setCompletedFields(response.completed_fields);
+
+    setSkippedFields(response.skipped_fields);
 
     addMessage("assistant", response.reply);
   }
 
-  // --------------------------------------------------
-  // Start a new check-in
-  // --------------------------------------------------
+
+  // -------------------------------------------
+  // Start a check-in
+  // -------------------------------------------
 
   async function handleStart() {
     if (requestInProgress.current) {
@@ -96,27 +115,32 @@ export default function PatientCheckin() {
     try {
       const response = await startCheckin();
 
-      // Reset the previous session only after
-      // the new session has started successfully.
       setMessages([]);
       setRecord(null);
 
+      setCurrentField(null);
+      setCompletedFields([]);
+      setSkippedFields([]);
+
       updateFromResponse(response);
+
     } catch (err) {
-      console.error("Failed to start check-in:", err);
+      console.error(err);
 
       setError(
         "Unable to start the check-in. Please try again."
       );
+
     } finally {
       requestInProgress.current = false;
       setLoading(false);
     }
   }
 
-  // --------------------------------------------------
-  // Send a patient message
-  // --------------------------------------------------
+
+  // -------------------------------------------
+  // Send a patient response
+  // -------------------------------------------
 
   async function handleSend(message: string) {
     const trimmedMessage = message.trim();
@@ -136,7 +160,6 @@ export default function PatientCheckin() {
     setLoading(true);
     setError(null);
 
-    // Display the patient's message immediately.
     const messageId = addMessage(
       "patient",
       trimmedMessage
@@ -149,28 +172,49 @@ export default function PatientCheckin() {
       );
 
       updateFromResponse(response);
-    } catch (err) {
-      console.error("Failed to send message:", err);
 
-      // Remove the optimistic message if the request fails.
+    } catch (err) {
+      console.error(err);
+
       setMessages((previous) =>
         previous.filter(
-          (message) => message.id !== messageId
+          (item) => item.id !== messageId
         )
       );
 
       setError(
         "Unable to process your response. Please try again."
       );
+
     } finally {
       requestInProgress.current = false;
       setLoading(false);
     }
   }
 
-  // --------------------------------------------------
-  // Confirm the patient summary
-  // --------------------------------------------------
+
+  // -------------------------------------------
+  // Skip the current question
+  // -------------------------------------------
+
+  async function handleSkip() {
+    if (
+      !currentField ||
+      requestInProgress.current ||
+      status === "awaiting_confirmation" ||
+      status === "completed" ||
+      status === "emergency"
+    ) {
+      return;
+    }
+
+    await handleSend("Skip it please.");
+  }
+
+
+  // -------------------------------------------
+  // Confirm the summary
+  // -------------------------------------------
 
   async function handleConfirm() {
     if (
@@ -183,28 +227,29 @@ export default function PatientCheckin() {
     await handleSend("Yes.");
   }
 
-  // --------------------------------------------------
-  // Allow the patient to correct their summary
-  // --------------------------------------------------
+
+  // -------------------------------------------
+  // Focus input for corrections
+  // -------------------------------------------
 
   function handleCorrection() {
-    const input = document.querySelector<HTMLInputElement>(
-      ".chat-input-container input"
-    );
+    const input =
+      document.querySelector<HTMLInputElement>(
+        ".chat-input-container input"
+      );
 
-    if (input) {
-      input.focus();
+    input?.focus();
 
-      input.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      });
-    }
+    input?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
   }
 
-  // --------------------------------------------------
-  // Determine current session state
-  // --------------------------------------------------
+
+  // -------------------------------------------
+  // Derived UI state
+  // -------------------------------------------
 
   const isFinished =
     status === "completed" ||
@@ -218,13 +263,21 @@ export default function PatientCheckin() {
     (isAwaitingConfirmation ||
       status === "completed");
 
-  // --------------------------------------------------
+  const canSkip =
+    currentField !== null &&
+    !loading &&
+    !isFinished &&
+    !isAwaitingConfirmation;
+
+
+  // -------------------------------------------
   // Render
-  // --------------------------------------------------
+  // -------------------------------------------
 
   return (
     <main className="app-container">
-      {/* APPLICATION HEADER */}
+
+      {/* HEADER */}
 
       <header className="app-header">
         <div>
@@ -248,7 +301,7 @@ export default function PatientCheckin() {
             ? "Completed"
             : status === "emergency"
               ? "Stopped"
-              : status === "awaiting_confirmation"
+              : isAwaitingConfirmation
                 ? "Review"
                 : sessionId
                   ? "In Progress"
@@ -256,13 +309,15 @@ export default function PatientCheckin() {
         </div>
       </header>
 
-      {/* REQUIRED HACKATHON DISCLAIMER */}
+
+      {/* REQUIRED DISCLAIMER */}
 
       <div className="prototype-disclaimer">
         Hackathon prototype. Not a medical device.
         It gives no medical advice and uses made-up
         data only.
       </div>
+
 
       {/* WELCOME SCREEN */}
 
@@ -273,15 +328,13 @@ export default function PatientCheckin() {
           </h2>
 
           <p>
-            We'll guide you through a few short
-            questions about your mood, pain,
-            sleep, and symptoms.
+            We'll ask a few short questions about
+            your mood, pain, sleep, and symptoms.
           </p>
 
           <p>
-            Your answers will be organized into
-            a summary that you can review and
-            confirm before completing your check-in.
+            You can skip questions and review
+            your answers before confirming.
           </p>
 
           <button
@@ -297,7 +350,24 @@ export default function PatientCheckin() {
         </section>
       )}
 
-      {/* CHAT INTERFACE */}
+
+      {/* PROGRESS INDICATOR */}
+
+      {sessionId && (
+        <CheckinProgress
+          currentField={currentField}
+          completedFields={completedFields}
+          skippedFields={skippedFields}
+          status={
+            status === "not_started"
+              ? "in_progress"
+              : status
+          }
+        />
+      )}
+
+
+      {/* CHAT */}
 
       {sessionId && (
         <section
@@ -323,32 +393,49 @@ export default function PatientCheckin() {
             loading={loading}
           />
 
-          {/* Hide input after completion or emergency */}
-
           {!isFinished && (
-            <ChatInput
-              onSend={handleSend}
-              disabled={loading}
-            />
+            <>
+              <ChatInput
+                onSend={handleSend}
+                disabled={loading}
+              />
+
+              {canSkip && (
+                <div className="skip-question-container">
+                  <button
+                    type="button"
+                    className="skip-question-button"
+                    onClick={handleSkip}
+                    disabled={loading}
+                  >
+                    Skip Question
+                  </button>
+
+                  <span>
+                    You can leave this answer blank.
+                  </span>
+                </div>
+              )}
+            </>
           )}
         </section>
       )}
 
-      {/* PATIENT SUMMARY */}
+
+      {/* SUMMARY */}
 
       {showSummary && record && (
-        <div ref={summaryRef}>
-          <CheckinSummary
-            record={record}
-            completed={status === "completed"}
-            loading={loading}
-            onConfirm={handleConfirm}
-            onCorrect={handleCorrection}
-          />
-        </div>
+        <CheckinSummary
+          record={record}
+          completed={status === "completed"}
+          loading={loading}
+          onConfirm={handleConfirm}
+          onCorrect={handleCorrection}
+        />
       )}
 
-      {/* COMPLETED CHECK-IN */}
+
+      {/* COMPLETION */}
 
       {status === "completed" && (
         <section
@@ -382,7 +469,8 @@ export default function PatientCheckin() {
         </section>
       )}
 
-      {/* EMERGENCY STATE */}
+
+      {/* EMERGENCY */}
 
       {status === "emergency" && (
         <section
@@ -419,7 +507,8 @@ export default function PatientCheckin() {
         </section>
       )}
 
-      {/* ERROR MESSAGES */}
+
+      {/* ERRORS */}
 
       {error && (
         <div
@@ -430,7 +519,8 @@ export default function PatientCheckin() {
         </div>
       )}
 
-      {/* START ANOTHER CHECK-IN */}
+
+      {/* NEW SESSION */}
 
       {isFinished && (
         <div className="new-checkin-container">
@@ -446,6 +536,7 @@ export default function PatientCheckin() {
           </button>
         </div>
       )}
+
     </main>
   );
 }

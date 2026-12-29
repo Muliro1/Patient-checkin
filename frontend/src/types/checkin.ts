@@ -6,6 +6,12 @@ export interface PatientRecord {
     confirmed: boolean;
   }
   
+  export type CheckinField =
+    | "mood"
+    | "pain"
+    | "sleep_hours"
+    | "symptoms";
+  
   export type CheckinStatus =
     | "in_progress"
     | "needs_clarification"
@@ -15,13 +21,24 @@ export interface PatientRecord {
   
   export interface ChatResponse {
     session_id: string;
+  
     reply: string;
+  
     status: CheckinStatus;
+  
     record: PatientRecord | null;
+  
+    current_field: CheckinField | null;
+  
+    completed_fields: CheckinField[];
+  
+    skipped_fields: CheckinField[];
   }
   
   export interface ChatMessage {
     id: string;
+  
     role: "assistant" | "patient";
+  
     content: string;
   }
