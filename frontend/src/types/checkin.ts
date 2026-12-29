@@ -1,0 +1,27 @@
+export interface PatientRecord {
+    mood: number | null;
+    pain: number | null;
+    sleep_hours: number | null;
+    symptoms: string | null;
+    confirmed: boolean;
+  }
+  
+  export type CheckinStatus =
+    | "in_progress"
+    | "needs_clarification"
+    | "awaiting_confirmation"
+    | "completed"
+    | "emergency";
+  
+  export interface ChatResponse {
+    session_id: string;
+    reply: string;
+    status: CheckinStatus;
+    record: PatientRecord | null;
+  }
+  
+  export interface ChatMessage {
+    id: string;
+    role: "assistant" | "patient";
+    content: string;
+  }
